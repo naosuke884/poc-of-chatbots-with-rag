@@ -10,6 +10,7 @@ METHODS = {
     "vector": "ベクトル",
     "vector_jev": "ベクトル + Jev で並べ替え",
     "pageindex": "PageIndex",
+    "pageindex_descent": "PageIndex(目次ツリーを 1 段ずつ下る)",
 }
 
 
@@ -21,6 +22,8 @@ def pipeline(method: str) -> Callable[[str], Result]:
         from rag_poc.vector_rag import ask_jev as ask
     elif method == "pageindex":
         from rag_poc.pageindex_rag import ask
+    elif method == "pageindex_descent":
+        from rag_poc.pageindex_descent import ask
     else:
         raise ValueError(f"unknown method: {method}")
     return ask
@@ -32,6 +35,14 @@ def retriever(method: str) -> Callable[[str, Usage], list[Passage]]:
         from rag_poc.pageindex_rag import search
 
         return lambda q, usage: search(q, usage)[0]
+    if method == "pageindex_descent":
+        from rag_poc.docs import CORPUS
+        from rag_poc.pageindex_descent import search
+        from rag_poc.retrieval_eval import results_dir
+
+        trace_path = results_dir(CORPUS) / "pageindex_descent_trace.jsonl"
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+        return lambda q, usage: search(q, usage, trace_path)[0]
     if method not in ("vector", "vector_jev"):
         raise ValueError(f"unknown method: {method}")
     from rag_poc.vector_rag import retrieve

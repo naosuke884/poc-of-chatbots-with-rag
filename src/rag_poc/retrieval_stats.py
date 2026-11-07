@@ -6,7 +6,8 @@ PageIndex で目次ツリーを作れなかった資料の問題を除いた問�
 - 方式ごとの正解ページの取得・検索の時間(中央値と p95)・1 問あたりに取ったページ数
 - ベクトル → ベクトル + Jev で並べ替えで、正解ページの取得が上がった問題・下がった問題の数
 - ベクトル検索の上位 30 チャンク(並べ替えの候補)の時点での正解ページの取得(並べ替えで届く上限)
-- ツリーが正解ページを取り逃した問題の内訳
+- ツリー(一括・1 段ずつ下る)が正解ページを取り逃した問題の内訳と、2 つのツリーの差
+- 1 段ずつ下るツリーの、1 問あたりの段数(LLM の呼び出し回数。送り直しは含まない)
 - 索引作成の料金(埋め込みと目次ツリー)
 
 上位 30 チャンクの取得だけは、質問を埋め込み直して DB を検索する(OpenAI の埋め込みの料金が 1 問 $0.00001 ほどかかる)。
@@ -25,7 +26,13 @@ from rag_poc.llm import Usage
 from rag_poc.vector_rag import RERANK_CANDIDATES, TOP_K
 
 INDUSTRIES = ["finance", "it", "manufacturing", "public", "retail"]
-METHODS = {"vector": "ベクトル", "pageindex": "ツリー", "vector_jev": "ベクトル(Jevリランキング)"}
+METHODS = {
+    "vector": "ベクトル",
+    "pageindex": "ツリー(一括)",
+    "pageindex_descent": "ツリー(1 段ずつ下る)",
+    "vector_jev": "ベクトル(Jevリランキング)",
+}
+TREE_METHODS = ["pageindex", "pageindex_descent"]
 TREE_DIR = DATA_DIR / "index" / "pageindex_ocr"
 
 
@@ -122,18 +129,38 @@ def main() -> None:
         print(f"- 上位 {RERANK_CANDIDATES} 件にはあったのに、並べ替えの上位 {TOP_K} 件から漏れた問題: {len(lost)} 問 {lost}")
         print(f"- この計測の埋め込みの料金: ${usage.cost_usd:.4f}")
 
-    print("\n## ツリーが正解ページを取り逃した問題\n")
-    misses = [r for r in rows["pageindex"] if r["recall"] is not None and r["recall"] < 1]
     gold_docs = lambda r: {e["doc"] for e in questions[r["id"]]["evidence"]}
-    other_doc = [r for r in misses if not gold_docs(r) & {p["doc"] for p in r["pages"]}]
-    capped = [r for r in misses if r not in other_doc and len(r["pages"]) >= 10]
-    same_doc = [r for r in misses if r not in other_doc and r not in capped]
-    print(f"- 取り逃し(一部だけ取れたものを含む): {len(misses)} 問")
-    print(f"- 正解の資料のページを 1 つも取らなかった(別の資料の節を選んだ): {len(other_doc)} 問 {[r['id'] for r in other_doc]}")
-    print(f"- 正解の資料は取ったが、ページの上限(10 ページ)に達していた: {len(capped)} 問 {[r['id'] for r in capped]}")
-    print(f"- 正解の資料の別の節を選んだ(上限には達していない): {len(same_doc)} 問 {[r['id'] for r in same_doc]}")
-    vec_ok = [r["id"] for r in misses if (by_id["vector"][r["id"]]["recall"] or 0) == 1]
-    print(f"- うちベクトルでは取れた問題: {len(vec_ok)} 問 {vec_ok}")
+    for m in TREE_METHODS:
+        print(f"\n## {METHODS[m]}が正解ページを取り逃した問題\n")
+        misses = [r for r in rows[m] if r["recall"] is not None and r["recall"] < 1]
+        empty = [r for r in misses if not r["pages"]]
+        other_doc = [r for r in misses if r["pages"] and not gold_docs(r) & {p["doc"] for p in r["pages"]}]
+        capped = [r for r in misses if r not in other_doc and r not in empty and len(r["pages"]) >= 10]
+        same_doc = [r for r in misses if r not in other_doc and r not in empty and r not in capped]
+        print(f"- 取り逃し(一部だけ取れたものを含む): {len(misses)} 問")
+        print(f"- 節を 1 つも選ばなかった: {len(empty)} 問 {[r['id'] for r in empty]}")
+        print(f"- 正解の資料のページを 1 つも取らなかった(別の資料の節を選んだ): {len(other_doc)} 問 {[r['id'] for r in other_doc]}")
+        print(f"- 正解の資料は取ったが、ページの上限(10 ページ)に達していた: {len(capped)} 問 {[r['id'] for r in capped]}")
+        print(f"- 正解の資料の別の節を選んだ(上限には達していない): {len(same_doc)} 問 {[r['id'] for r in same_doc]}")
+        vec_ok = [r["id"] for r in misses if (by_id["vector"][r["id"]]["recall"] or 0) == 1]
+        print(f"- うちベクトルでは取れた問題: {len(vec_ok)} 問 {vec_ok}")
+
+    print("\n## ツリー(一括) → ツリー(1 段ずつ下る)\n")
+    a, b = by_id["pageindex"], by_id["pageindex_descent"]
+    up = [i for i in ids if (b[i]["recall"] or 0) > (a[i]["recall"] or 0)]
+    down = [i for i in ids if (b[i]["recall"] or 0) < (a[i]["recall"] or 0)]
+    print(f"- 正解ページの取得が上がった問題: {len(up)} 問 {up}")
+    print(f"- 下がった問題: {len(down)} 問 {down}")
+    q_of = {q["question"]: qid for qid, q in questions.items()}
+    rounds = {}
+    for ind in INDUSTRIES:
+        path = DATA_DIR / "eval" / f"retrieval_ag_{ind}_ocr" / "pageindex_descent_trace.jsonl"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            t = json.loads(line)
+            rounds[q_of[t["question"]]] = t["rounds"]
+    rs = [rounds[i] for i in ids]
+    counts = {k: rs.count(k) for k in sorted(set(rs))}
+    print(f"- 1 問あたりの段数(LLM の呼び出し回数。送り直しは含まない): 平均 {mean(rs):.1f}、内訳 {counts}")
 
     cost = index_cost()
     print("\n## 索引作成の料金(1 回だけ、図・画像の文字起こしの料金は含まない)\n")
