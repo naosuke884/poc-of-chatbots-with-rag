@@ -10,6 +10,7 @@ dependencies = [
     "pageindex>=0.4.4",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.6",
+    "pyarrow>=26.0.1",
     "pymupdf>=1.26",
     "python-dotenv>=1.2.4",
     "typesafe-sdk>=0.7.5",

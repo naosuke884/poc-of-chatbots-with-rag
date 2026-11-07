@@ -50,10 +50,12 @@ def run(method: str, extra: bool = False, sample: int = 0) -> dict:
         pages = unique_pages(retrieve(q["question"], usage))
         ms = round((time.perf_counter() - started) * 1000)
         recall = page_recall(q["evidence"], pages)
-        alt_pages = {(p["doc"], p["page"]) for p in alt.get(q["id"], {}).get("pages", [])}
+        alt_pages = {(p["doc"], p["page"]) for p in alt.get(q["id"], {}).get("pages", []) + q.get("alt_evidence", [])}
+        # 古い版の答えのページを取ったか(HoH のように版違いを含む評価セットのみ)
+        outdated = (1.0 if {(p["doc"], p["page"]) for p in q["outdated_evidence"]} & {(p["doc"], p["page"]) for p in pages} else 0.0) if q.get("outdated_evidence") else None
         # 補ったページは、それだけで正解の要点がわかるページなので、1 つ取れていれば取れたとみなす
         recall_alt = None if recall is None else (1.0 if alt_pages & {(p["doc"], p["page"]) for p in pages} else recall)
-        rows.append({"id": q["id"], "doc": q["doc"], "type": q["type"], "recall": recall, "recall_alt": recall_alt, "pages": pages, "ms": ms, "usage": usage.to_dict()})
+        rows.append({"id": q["id"], "doc": q["doc"], "type": q["type"], "recall": recall, "recall_alt": recall_alt, "outdated": outdated, "pages": pages, "ms": ms, "usage": usage.to_dict()})
         print(f"{q['id']} recall={recall} alt={recall_alt} pages={len(pages)} {ms}ms", flush=True)
 
     def mean(xs):
@@ -66,6 +68,7 @@ def run(method: str, extra: bool = False, sample: int = 0) -> dict:
         "n": len(rows),
         "recall": mean(r["recall"] for r in rows),
         "recall_alt": mean(r["recall_alt"] for r in rows),
+        "outdated": mean(r["outdated"] for r in rows),
         "recall_by_doc": {d: mean(r["recall_alt"] for r in rows if r["doc"] == d) for d in sorted({r["doc"] for r in rows})},
         "pages_mean": round(statistics.mean(len(r["pages"]) for r in rows), 1),
         "ms": {"mean": round(statistics.mean(ms)), "p50": ms[len(ms) // 2], "max": ms[-1]},
