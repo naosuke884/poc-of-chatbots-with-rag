@@ -24,6 +24,9 @@ services:
     volumes:
       # ソース(このリポジトリ)を、ホストと同じ絶対パスに mount する(Dockerfile 参照)
       - ..:${WORKSPACE}
+      # .git は読み取り専用で重ねる。.git/hooks や .git/config はホストの git が実行・解釈するので、
+      # コンテナの中で動くコード(依存の install スクリプトなど)に書き換えさせない。git の読み取りはできる
+      - ../.git:${WORKSPACE}/.git:ro
       - config:/home/dev-container/.config # コンテナ内のツールのログイン状態など
       - venv:/home/dev-container/.venv # uv sync したパッケージを再ビルド後も残す
       - uv-cache:/home/dev-container/.cache/uv # uv のキャッシュ(全 dev コンテナで共有)
