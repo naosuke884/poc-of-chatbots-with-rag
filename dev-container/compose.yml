@@ -1,0 +1,80 @@
+# poc-of-chatbots-with-rag の実行環境。Claude Code・git・gh・エディタはホストで動かし、ここではビルド・テスト・
+# dev サーバーだけを動かす。ホストからは `dx <command>` で実行する
+# (dx はリポジトリの dev-container/compose.yml を見つけて dev サービスに exec する)。
+#
+# マシンごとの値(ソースの絶対パス WORKSPACE、秘密の値)は同じディレクトリの .env に置く
+# (compose が自動で読む。git に載せない)。例は .env.example。
+# API キー(ANTHROPIC_API_KEY など)はアプリがリポジトリ直下の .env から読む(README 参照)
+#
+#   docker compose -f dev-container/compose.yml up -d --build
+#
+# プロジェクト名を固定する(省略するとディレクトリ名の dev-container になり、他のリポジトリと衝突する)
+name: poc-of-chatbots-with-rag
+
+services:
+  dev:
+    build:
+      context: .
+      args:
+        WORKSPACE: ${WORKSPACE:?dev-container/.env に WORKSPACE(このリポジトリの絶対パス)を書く}
+    init: true
+    # 常駐させ、dx(docker compose exec)で入る。API と Web UI は必要なときに起動する(README の「質問応答」)
+    command: bash -c 'exec sleep infinity'
+    working_dir: ${WORKSPACE}
+    volumes:
+      # ソース(このリポジトリ)を、ホストと同じ絶対パスに mount する(Dockerfile 参照)
+      - ..:${WORKSPACE}
+      - config:/home/dev-container/.config # コンテナ内のツールのログイン状態など
+      - venv:/home/dev-container/.venv # uv sync したパッケージを再ビルド後も残す
+      - uv-cache:/home/dev-container/.cache/uv # uv のキャッシュ(全 dev コンテナで共有)
+      - pip-cache:/home/dev-container/.cache/pip # pip のキャッシュ(全 dev コンテナで共有)
+      - npm-cache:/home/dev-container/.npm # npm のキャッシュ(全 dev コンテナで共有)
+    # すべて 127.0.0.1 に限定(LAN には公開しない)。番号は free-port.sh で
+    # 他の dev container と被らないものを選び、ホスト側とコンテナ側を同じにする
+    ports:
+      - "127.0.0.1:8100:8100" # 質問応答 API(FastAPI。--host 0.0.0.0 --port 8100 で起動)
+      - "127.0.0.1:5180:5180" # Web UI(vite dev。--host 0.0.0.0 --port 5180 で起動)
+    environment:
+      # db サービスの pgvector。dev からはサービス名で届く(ホストには公開しない)。
+      # このコンテナの中だけで使う検証用の DB なので、接続情報は固定値にしている
+      DATABASE_URL: postgresql://rag:rag@db:5432/rag
+      PGHOST: db
+      PGUSER: rag
+      PGPASSWORD: rag
+      PGDATABASE: rag
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ベクトル方式の検証用 DB(PostgreSQL + pgvector 拡張)
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  config:
+  # 初回作成時にイメージの空の venv がコピーされる。Python のバージョンが変わったら
+  # (FROM の Debian リリースを変えたとき)`docker volume rm poc-of-chatbots-with-rag_venv` で作り直す
+  venv:
+  # 索引(chunks テーブルなど)が入っている。消さないこと
+  pgdata:
+  # 全 dev コンテナで共有する外部 volume。compose は作成しないため、初回のみ
+  # `docker volume create uv-cache` / `pip-cache` / `npm-cache` で作っておく(プロジェクトごとに作らせると
+  # 「別プロジェクトが作成した volume」の警告が出るため external にしている)。
+  # volume にしないとコンテナの書き込み層(Docker のデータ領域)に溜まり続ける
+  uv-cache:
+    external: true
+  pip-cache:
+    external: true
+  npm-cache:
+    external: true
