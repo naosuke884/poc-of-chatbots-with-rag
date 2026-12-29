@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim
 
 # このコンテナは「実行環境」専用。Claude Code・git・gh・エディタはホストで動かし、
 # ビルド・テスト・dev サーバーだけをここで動かす(ホストからは dx コマンドで実行する。
-# ~/develop/_shared/bin/dx 参照)。ソース(このリポジトリ)はホストと同じ絶対パスに bind mount する(WORKSPACE。dev-container/.env で渡す)
+# ~/.local/bin/dx)。ソース(このリポジトリ)はホストと同じ絶対パスに bind mount する(WORKSPACE。dev-container/.env で渡す)
 #
 # python3 は uv が作る venv と npm パッケージのビルドスクリプトなど用。python-is-python3 で `python` でも
 # 呼べるようにし、追加パッケージは下で作る ~/.venv に入れる(システムの pip は
